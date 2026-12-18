@@ -96,7 +96,8 @@ export interface Backend {
   getConnection(): Promise<ConnectionState>;
   getAccount(): Promise<AccountState>;
   setAccount(change: { key?: string; secret?: string; mode?: AccountMode; agree_real?: boolean; confirm?: boolean;
-    limits?: { maxMargin?: number; maxLeverage?: number; dailyLoss?: number } }): Promise<AccountState>;
+    limits?: { marginPct?: number; leverageCap?: number; dailyLossPct?: number } }): Promise<AccountState>;
+  answerAccount(paperId: number, yes: boolean): Promise<AccountState>;
   accountAction(kind: "test" | "panic" | "resume"): Promise<AccountState>;
   setConnection(proxy: string): Promise<ConnectionState>;
   openLive(request: CandleRequest, handlers: LiveHandlers): LiveConnection;
@@ -202,6 +203,10 @@ export class HttpBackend implements Backend {
   /** The owner's real-account settings; the key and secret are sent once and never come back. */
   async setAccount(change: Parameters<Backend["setAccount"]>[0]): Promise<AccountState> {
     return this.post<AccountState>("/api/account", change);
+  }
+
+  async answerAccount(paperId: number, yes: boolean): Promise<AccountState> {
+    return this.post<AccountState>("/api/account/answer", { paper_id: paperId, yes });
   }
 
   async accountAction(kind: "test" | "panic" | "resume"): Promise<AccountState> {

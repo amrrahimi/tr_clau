@@ -26,6 +26,7 @@ export function accountPanel(backend: Backend, t: T): HTMLElement {
   let note = "";
   let askReal = false;
   let panicArmed = false;
+  let busy = false;
 
   const run = async (call: () => Promise<AccountState>, busy?: string) => {
     if (busy) {
@@ -183,13 +184,36 @@ export function accountPanel(backend: Backend, t: T): HTMLElement {
       });
       box.append(panic);
     }
+    const refresh = el("button", "bot-reset", t("acc.refreshPlans"));
+    refresh.addEventListener("click", () => void run(() => backend.getAccount()));
+    box.append(refresh);
+    if (s.waiting) box.append(el("div", "bot-hint", t("acc.waiting", { n: String(s.waiting) })));
     if (s.plans.length) {
       box.append(el("div", "list-heading", t("acc.plans")));
-      for (const p of [...s.plans].reverse().slice(0, 10)) {
+      const latest = [...s.plans].reverse();
+      for (const p of [...latest.filter(p => p.status === "waiting"), ...latest.filter(p => p.status !== "waiting").slice(0, 10)]) {
         const when = new Date(p.time * 1000).toLocaleTimeString();
-        box.append(el("div", "account-row", `${when} · ${p.base ?? p.symbol} ${p.side} · ${p.status}`
-          + (p.margin != null ? ` · ${money(p.margin)}$ ×${p.leverage}` : "")));
+        const row = el("div", "account-row", `${when} · ${p.base ?? p.symbol} ${p.side} · ${p.status}`
+          + (p.margin != null ? ` · ${money(p.margin)}$ ×${p.leverage}` : ""));
+        if (p.status === "waiting" && s.mode === "real" && !s.halted) {
+          const yes = el("button", "bot-reset", t("acc.approve"));
+          const no = el("button", "bot-reset", t("acc.reject"));
+          const answer = async (approved: boolean) => {
+            if (busy) return;
+            busy = true;
+            yes.disabled = no.disabled = true;
+            try { await run(() => backend.answerAccount(p.paperId, approved)); }
+            finally { busy = false; }
+          };
+          yes.addEventListener("click", () => void answer(true));
+          no.addEventListener("click", () => void answer(false));
+          row.append(yes, no);
+        }
+        box.append(row);
       }
+    }
+    for (const link of s.linked ?? []) {
+      if (link.status === "pending") box.append(el("div", "account-halted", `${link.symbol} · ${link.side} · ${t("acc.unresolved")} · ${link.clientOrderId ?? "?"}`));
     }
     if (s.error) box.append(el("div", "account-halted", t("acc.error", { error: s.error })));
     if (note) box.append(el("div", "bot-hint", note));
@@ -211,7 +235,7 @@ export function accountChip(backend: Backend, t: T): HTMLElement {
       const s = await backend.getAccount();
       chip.hidden = s.mode === "off" || !s.key;
       const total = s.snapshot.total != null ? ` · ${money(s.snapshot.total)}$` : "";
-      chip.textContent = t("acc.chip", { mode: t(names[s.mode]).split(" (")[0] }) + total + (s.halted ? " · 🛑" : "");
+      chip.textContent = t("acc.chip", { mode: t(names[s.mode]).split(" (")[0] }) + total + (s.waiting ? ` · ${t("acc.waiting", { n: String(s.waiting) })}` : "") + (s.halted ? " · 🛑" : "");
       chip.classList.toggle("real", s.mode === "real");
     } catch {
       chip.hidden = true;
@@ -233,6 +257,6 @@ export function accountChip(backend: Backend, t: T): HTMLElement {
     document.body.append(veil);
   });
   void update();
-  setInterval(() => void update(), 20_000);
+  setInterval(() => void update(), 5_000);
   return chip;
 }

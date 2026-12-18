@@ -258,6 +258,10 @@ export class MockBackend implements Backend {
     return this.account;
   }
 
+  async answerAccount(_paperId: number, _yes: boolean): Promise<AccountState> {
+    return this.account;
+  }
+
   async accountAction(kind: "test" | "panic" | "resume"): Promise<AccountState> {
     if (kind === "test") this.account = { ...this.account, refreshed: Date.now() / 1000,
       snapshot: { total: 120.5, free: 100, used: 20.5, positions: [], orders: [] } };
