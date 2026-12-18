@@ -319,8 +319,10 @@ class ExchangeAccount:
         try:
             if not self.snapshot or self.refreshed is None or self.now() - self.refreshed > 60:
                 await self.refresh()
-        except AccountError:
-            pass
+        except AccountError as error:
+            self._remember({"time": self.now(), "paperId": p["id"], "symbol": p["symbol"],
+                            "status": f"skip: account refresh failed ({error})"})
+            return
         plan = self.plan(p, price)
         if s["mode"] == "shadow" or plan["status"] != "planned":
             if plan["status"] == "planned":
@@ -355,6 +357,9 @@ class ExchangeAccount:
         plan = self.waiting.pop(paper_id, None)
         if plan is None:
             return "دیر شد یا دیگر منتظر نیست."
+        if self.now() - plan["time"] > CONFIRM_SECONDS:
+            plan["status"] = "skip: no answer"
+            return "دیر شد؛ باز نشد."
         if not yes:
             plan["status"] = "skip: owner said no"
             return "باز نشد."
@@ -391,9 +396,15 @@ class ExchangeAccount:
     async def _open(self, plan: dict) -> None:
         """Market entry, then the stop-loss and take-profit on the exchange. No protection -> closed at once."""
         async with self.lock:
-            ex = self._client()
+            if load()["mode"] != "real" or self.halted:
+                plan["status"] = "skip: real trading disabled or halted"
+                return
+            if self.links.get(plan["paperId"], {}).get("status") == "open":
+                plan["status"] = "skip: already linked"
+                return
             symbol, long_ = plan["symbol"], plan["side"] == "long"
             try:
+                ex = self._client()
                 await ex.load_markets()
                 contracts = self._contracts(ex, symbol, plan["amount"])
                 if contracts <= 0:
@@ -402,12 +413,14 @@ class ExchangeAccount:
                     try:
                         await ex.set_leverage(plan["leverage"], symbol)
                     except Exception as error:
-                        log.warning("set leverage: %r", error)
+                        raise AccountError(f"set leverage failed: {error}") from error
                 order = await ex.privatePostApiV1FuturesOrder({
                     "symbol": ex.market(symbol)["id"], "side": "BUY_OPEN" if long_ else "SELL_OPEN",
                     "type": "LIMIT", "priceType": "MARKET", "quantity": str(contracts),
                     "newClientOrderId": f"leon{plan['paperId']}t{int(self.now())}"})
-                plan.update(contracts=contracts, orderId=(order or {}).get("orderId"))
+                if not isinstance(order, dict) or order.get("code") not in (None, 0, 200, "0", "200") or not order.get("orderId"):
+                    raise AccountError("entry response did not confirm an order ID")
+                plan.update(contracts=contracts, orderId=order["orderId"])
             except Exception as error:
                 plan["status"] = f"error: {type(error).__name__}: {str(error)[:150]}"
                 self.notify(f"⚠️ معامله‌ی واقعی {plan.get('base')} باز نشد: {plan['status']}")
