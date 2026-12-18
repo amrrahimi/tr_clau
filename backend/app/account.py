@@ -507,13 +507,45 @@ class ExchangeAccount:
         return format(quantity.normalize(), "f")
 
     @staticmethod
-    async def _set_stops(ex, symbol: str, long_: bool, stop: float, target: float, amount: float) -> None:
+    async def _conditional_orders(ex, symbol: str, kind: str) -> list:
+        read = getattr(ex, "privateGetApiV1FuturesOpenOrders", None)
+        if not callable(read):
+            raise AccountError("native conditional order read unavailable")
+        rows = await read({"symbol": ex.market(symbol)["id"], "type": kind, "limit": 1000})
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise AccountError("conditional orders: invalid response")
+        return rows
+
+    @classmethod
+    async def _protective_orders_match(cls, ex, body: dict, symbol: str, long_: bool, amount: float) -> bool:
+        rows = await cls._conditional_orders(ex, symbol, "STOP_PROFIT_LOSS")
+        direction = "LONG" if long_ else "SHORT"
+        close_side = "SELL_CLOSE" if long_ else "BUY_CLOSE"
+        expected = {f"STOP_{direction}_LOSS": float(body["stopLoss"]),
+                    f"STOP_{direction}_PROFIT": float(body["takeProfit"])}
+        found = set()
+        for row in rows:
+            if row.get("symbol") != body["symbol"] or row.get("side") != close_side:
+                continue
+            kind = row.get("orderType")
+            if kind not in expected or _num(row.get("stopPrice")) != expected[kind]:
+                return False  # unexpected extra/conflicting protection on this position
+            size = _num(row.get("origQty"))
+            if (row.get("status") != "ORDER_NEW" or row.get("priceType") != "MARKET" or
+                    not row.get("orderId") or size is None or (size != 0 and size < amount)):
+                return False
+            found.add(kind)
+        return found == set(expected)
+
+    @classmethod
+    async def _set_stops(cls, ex, symbol: str, long_: bool, stop: float, target: float, amount: float) -> None:
         body = {"symbol": ex.market(symbol)["id"], "side": "LONG" if long_ else "SHORT",
                 "stopLoss": ex.price_to_precision(symbol, stop), "takeProfit": ex.price_to_precision(symbol, target),
                 "slSize": "0", "tpSize": "0"}
-        answer = ExchangeAccount._checked(await ex.privatePostApiV1FuturesPositionTradingStop(body), "trading-stop")
-        # The documented response echoes both levels. A bare success code is
-        # not sufficient evidence that the stop and target were installed.
+        # If both attached stops are already visible, no second placement is needed.
+        if await cls._protective_orders_match(ex, body, symbol, long_, amount):
+            return
+        answer = cls._checked(await ex.privatePostApiV1FuturesPositionTradingStop(body), "trading-stop")
         if answer.get("symbol") != body["symbol"] or answer.get("side") != body["side"]:
             raise AccountError("trading-stop: unconfirmed position identity")
         for key in ("stopLoss", "takeProfit"):
@@ -523,6 +555,13 @@ class ExchangeAccount:
             size = _num(answer.get(key))
             if size is None or (size != 0 and size < amount):
                 raise AccountError(f"trading-stop: unconfirmed full position coverage ({key})")
+        # Independent read-back: a successful POST is not proof of active orders.
+        for attempt in range(ENTRY_POLLS + 1):
+            if await cls._protective_orders_match(ex, body, symbol, long_, amount):
+                return
+            if attempt < ENTRY_POLLS:
+                await asyncio.sleep(ENTRY_POLL_SECONDS)
+        raise AccountError("trading-stop: active TP/SL orders not independently confirmed")
 
     @staticmethod
     async def _flash_close(ex, symbol: str, long_: bool) -> None:
@@ -581,6 +620,9 @@ class ExchangeAccount:
                     raise AccountError("existing exchange position on symbol; not merging positions")
                 if any(o.get("symbol") == symbol for o in self.snapshot["orders"]):
                     raise AccountError("existing exchange order on symbol")
+                for kind in ("STOP", "STOP_PROFIT_LOSS"):
+                    if await self._conditional_orders(ex, symbol, kind):
+                        raise AccountError("existing conditional exchange order on symbol")
                 # A waiting signal can get stale even before its 60-second deadline.
                 price = plan["price"]
                 if ex.has.get("fetchTicker"):
@@ -753,8 +795,9 @@ class ExchangeAccount:
                 await self._set_stops(ex, record["symbol"], record["side"] == "long", p["stop"], p["takeProfit"],
                                       sum(float(x["contracts"]) for x in matches))
             except Exception as error:
+                self.halted = self.halted or "protection update unconfirmed; check exchange"
                 log.warning("real stop move failed: %s", self._error_text(error))
-                self.notify(f"⚠️ جابه‌جایی حد ضرر واقعی {record['symbol']} انجام نشد؛ حد ضرر قبلی سر جایش است.")
+                self.notify(f"⚠️ وضعیت حد ضرر واقعی {record['symbol']} تأیید نشد؛ در Toobit بررسی کنید.")
 
     async def panic(self) -> str:
         """Stop new entries immediately; reconcile before claiming positions closed."""

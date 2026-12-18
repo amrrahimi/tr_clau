@@ -14,6 +14,7 @@ class FakeExchange:
                     "cancelAllOrders": True}
         self.orders = []
         self.cancelled = []
+        self.plan_orders = []
         self.positions = []
         self.fail_protect = fail_protect
         self.free = free
@@ -27,6 +28,9 @@ class FakeExchange:
 
     async def fetch_open_orders(self):
         return []
+
+    async def privateGetApiV1FuturesOpenOrders(self, body):
+        return list(self.plan_orders) if body["type"] == "STOP_PROFIT_LOSS" else []
 
     async def load_markets(self):
         return {}
@@ -55,11 +59,16 @@ class FakeExchange:
         if self.fail_protect:
             raise RuntimeError("not supported")
         self.orders.append(("stops", body))
+        self.plan_orders = [{"symbol": body["symbol"], "side": "SELL_CLOSE" if body["side"] == "LONG" else "BUY_CLOSE",
+                             "orderType": f"STOP_{body['side']}_{kind}", "stopPrice": body[key], "origQty": "0",
+                             "orderId": str(n), "status": "ORDER_NEW", "priceType": "MARKET"}
+                            for n, (kind, key) in enumerate((("LOSS", "stopLoss"), ("PROFIT", "takeProfit")), 1)]
         return dict(body)
 
     async def privatePostApiV1FuturesFlashClose(self, body):
         self.orders.append(("close", body))
         self.positions = []
+        self.plan_orders = []
         return {"code": 200}
 
     async def cancel_order(self, order_id, symbol):
@@ -167,6 +176,26 @@ class AccountTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.a.halted, "protection failed")
         await self.a.on_open(position(id=8))
         self.assertTrue(self.a.plans[-1]["status"].startswith("skip: stopped"))
+
+    async def test_protection_echo_without_live_stops_is_not_reported_open(self):
+        async def fake_echo(body):
+            self.ex.orders.append(("stops", body))
+            return dict(body)
+        self.ex.privatePostApiV1FuturesPositionTradingStop = fake_echo
+        self.a.set(mode="real", agree_real=True, confirm=False)
+        from unittest.mock import patch
+        with patch.object(acc, "ENTRY_POLL_SECONDS", 0):
+            await self.a.on_open(position())
+        self.assertIn("active TP/SL orders not independently confirmed", self.a.plans[-1]["status"])
+        self.assertEqual(self.ex.positions, [])
+        self.assertEqual(self.a.halted, "protection failed")
+
+    async def test_existing_conditional_order_blocks_entry(self):
+        self.ex.plan_orders = [{"orderId": "old", "symbol": "SOL-SWAP-USDT"}]
+        self.a.set(mode="real", agree_real=True, confirm=False)
+        await self.a.on_open(position())
+        self.assertIn("existing conditional exchange order", self.a.plans[-1]["status"])
+        self.assertEqual(self.ex.orders, [])
 
     async def test_confirmation_on_telegram(self):
         self.a.set(mode="real", agree_real=True, confirm=True, limits={"marginPct": 100})
