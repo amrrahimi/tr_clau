@@ -111,7 +111,8 @@ def create_app(service_factory: Callable[[str], MarketService] | None = None,
         # the owner can switch it off in the panel, and that choice is kept.
         bot.set_proven(True)
     real = real_account.ExchangeAccount(notify=lambda text, buttons=None: bot.notify(text, buttons),
-                                        risk=lambda: bot.risk_per_trade())
+                                        risk=lambda: bot.risk_per_trade(),
+                                        paper_open=lambda pid: any(p["id"] == pid for p in bot.account["positions"]))
     bot.real = real
 
     @asynccontextmanager
@@ -414,6 +415,12 @@ def create_app(service_factory: Callable[[str], MarketService] | None = None,
         except real_account.AccountError as error:
             raise HTTPException(400, str(error))
 
+    @app.post("/api/account/answer")
+    async def account_answer(paper_id: int = Body(...), yes: bool = Body(...)):
+        # Same one-use confirmation as Telegram; not an unrestricted order endpoint.
+        message = await real.answer(paper_id, yes, any(p["id"] == paper_id for p in bot.account["positions"]))
+        return {**real.public(), "message": message}
+
     @app.post("/api/account/panic")
     async def account_panic():
         try:
@@ -424,6 +431,7 @@ def create_app(service_factory: Callable[[str], MarketService] | None = None,
 
     @app.post("/api/account/resume")
     async def account_resume():
+        await real.reconcile_pending()
         real.resume()
         return real.public()
 

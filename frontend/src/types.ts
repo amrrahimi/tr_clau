@@ -486,6 +486,7 @@ export type AccountMode = "off" | "read" | "shadow" | "real";
 export interface AccountPlan {
   time: number; paperId: number; symbol: string; base?: string; side: "long" | "short"; price: number;
   stop: number; target: number; status: string; amount?: number; leverage?: number; margin?: number; risk?: number;
+  clientOrderId?: string; orderId?: string; contracts?: number; filledContracts?: number;
 }
 export interface AccountState {
   mode: AccountMode; key: boolean; keyHint: string;
@@ -494,6 +495,7 @@ export interface AccountState {
   maxMarginUsd: number | null; dailyLossUsd: number | null;
   confirm: boolean; error: string | null; refreshed: number | null; halted: string | null; waiting: number;
   capabilities: Record<string, boolean>; plans: AccountPlan[]; dayStart: number | null;
+  linked?: { paperId: number; symbol: string; side: string; amount: number; status: string; clientOrderId?: string }[];
   snapshot: {
     total?: number | null; free?: number | null; used?: number | null;
     positions?: { symbol: string; side: string; contracts: number | null; entryPrice: number | null; markPrice: number | null;
