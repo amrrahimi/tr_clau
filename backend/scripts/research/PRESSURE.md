@@ -1,0 +1,7 @@
+# Hourly volume and compression experiment
+
+Offline only, Python 3.10+. Use BTC, ETH, SOL, XRP, ADA, DOGE and LINK USDT_1h.csv files (e.g. BTCUSDT_1h.csv) from [the same third-party archive](https://github.com/yanniedog/binance-historical-OHLCV-data/tree/646927e67424160b328658cd43c8a135e639374e). From this directory run python -m unittest test_pressure test_shadow_hunter and python pressure.py /path/to/csv > pressure.csv. Years reset separately. Exclude 2023 for missing hours. BTC is a reference only.
+
+After 48 baseline hours, require a six-hour range no wider than three baseline median hourly ranges. A close outside the range must outperform BTC for longs or underperform for shorts over seven hours. Pressure additionally requires median six-hour volume at least 125% of baseline. Enter next open with opposite range edge stop, 2R target, 24-hour timeout. See shadow_hunter.exit_price for gaps and stop-first handling. One position per coin, 0.5% planned pre-cost sleeve risk capped at 1x exposure. Equal initial sleeves, no transfers. Drawdown uses hourly closes for coins and daily closes for BASKET. Costs apply per side.
+
+At 10 bp per side, 1499 trades vs 6672 without the volume filter. Basket returns were -0.1237%, -2.1147%, +0.0299%. Zero 3% days across 1096 days. Lower turnover reduced costs, with no reliable net edge. Synthetic shorts, third-party OHLCV, no observed order flow, funding, liquidation, book or open interest. Exploratory and overlapping historical periods with prior experiments. No live promotion.
