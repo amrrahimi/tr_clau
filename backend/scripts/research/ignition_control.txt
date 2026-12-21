@@ -1,0 +1,3 @@
+trades_by_coin {'ETH': 0, 'SOL': 0, 'XRP': 0, 'ADA': 6, 'DOGE': 1, 'LINK': 0}
+n observed_pct median_pct p05_pct p95_pct fraction_at_least_observed
+2000 -0.019606968904140043 -0.15792738507744986 -0.4979309502142432 0.3263734877804658 0.3295
